@@ -1,0 +1,198 @@
+# Private-fork tests: runnable directly with source(), as well as from the
+# package suite. Small forced-long inputs exercise exactly the long C path.
+local({
+  checks=0L
+  ok=function(x) { stopifnot(isTRUE(x)); checks <<- checks+1L }
+  eq=function(x,y) ok(isTRUE(all.equal(x,y,check.attributes=TRUE)))
+  fails=function(expr,pattern) {
+    err=tryCatch({ force(expr); NULL },error=identity)
+    ok(inherits(err,"error") && grepl(pattern,conditionMessage(err),ignore.case=TRUE))
+  }
+  bind=function(...) rbindlist(list(...),long=TRUE)
+  compare=function(parts,keys,narm=FALSE) {
+    x=rbindlist(parts,long=TRUE)
+    ref=rbindlist(parts,long=FALSE)
+    # Disable GForce for the reference: base sum promotes overflowing integer
+    # groups and distinguishes NA from NaN, which is the contract here.
+    expected=ref[,list(total=list(base::sum(score,na.rm=narm))),by=keys]
+    totals=if (nrow(expected)) unlist(expected$total) else if (typeof(ref$score)=="double") double() else integer()
+    expected[,total:=totals]
+    actual=long_group_sum(x,keys,na.rm=narm,name="total")
+    eq(as.list(actual),as.list(expected))
+    ok(is.data.table(actual) && !inherits(actual,"data.table_long"))
+    invisible(x)
+  }
+  a=data.table(seqnames=factor(c("chr2","chr1","chr2",NA),levels=c("chr1","chr2","unused")),
+               start=c(1L,2L,1L,3L),strand=c("+","-","+",NA),
+               cigar=c("100M","50M1I49M","100M","100M"),score=c(1L,2L,3L,NA_integer_))
+  b=copy(a); b[,seqnames:=factor(as.character(seqnames),levels=c("chr2","chr1","new"))]
+  b[1L,cigar:="99M1S"]
+  keys=c("seqnames","start","strand","cigar")
+  x=compare(list(a,b),keys)
+  capability=getDTrowindex()
+  eq(capability$api_version,1L)
+  eq(capability$default_index_bits,32L)
+  eq(capability$output_index_bits,32L)
+  eq(capability$max_output_groups,.Machine$integer.max-1L)
+  ok(!capability$full_long_vector_support)
+  eq(capability$long_rbindlist,capability$long_input_index_bits>32L)
+  eq(capability$long_group_sum,capability$long_rbindlist)
+  eq(capability$object_index_bits,NULL)
+  eq(getDTrowindex(a)$object_index_bits,32L)
+  eq(getDTrowindex(x)$object_index_bits,capability$long_input_index_bits)
+  fails(getDTrowindex(list()),"x must")
+  eq(dim(x),c(8L,5L)); ok(!is.data.table(x)); ok(identical(x[],x))
+  chunk=x[c(1L,3L,5L),]
+  ok(inherits(chunk,"data.table_long") && nrow(chunk)==3L)
+  fails(x[c(1L,1L),],"Long|Row subsetting")
+  setorderv(chunk,c("start","seqnames"))
+  ok(nrow(chunk)==3L)
+  eq(levels(x$seqnames),c("chr1","chr2","unused","new"))
+  eq(as.list(x[,.(total=sum(score)),by=.(seqnames,start,strand,cigar)]),
+     as.list(long_group_sum(x,keys,name="total")))
+  eq(as.list(x[,sum(score),by=seqnames]),as.list(long_group_sum(x,"seqnames",name="V1")))
+  eq(as.list(x[,list(total=sum(score,na.rm=TRUE)),by=keys]),
+     as.list(long_group_sum(x,keys,na.rm=TRUE,name="total")))
+  sorted=x[,.(total=sum(score)),keyby=.(seqnames,start)]
+  eq(key(sorted),c("seqnames","start"))
+  eq(as.list(sorted),as.list(long_group_sum(x,c("seqnames","start"),name="total",keyby=TRUE)))
+  ok(length(capture.output(print(x)))==3L)
+  eq(as.list(rbindlist(list(a,b))),as.list(rbindlist(list(a,b),long=FALSE)))
+  eq(dim(bind()),c(0L,0L))
+  compare(list(a[0],NULL,a),keys)
+  compare(list(a[0],b[0]),keys)
+  eq(dim(bind(list(),NULL,a)),dim(a))
+  reordered=as.list(a)[rev(names(a))]
+  eq(unclass(rbindlist(list(a,reordered),long=TRUE,use.names=TRUE)),unclass(bind(a,a)))
+  eq(unclass(rbindlist(list(list(a=1L),list(b=2L)),long=TRUE,use.names=FALSE)),list(a=1:2))
+  fails(bind(a,reordered),"reordered names")
+  eq(bind(list(a=factor(c("b",NA))),list(a=c("a","b")))$a,c("b",NA,"a","b"))
+  eq(typeof(bind(list(a=TRUE),list(a=2L))$a),"integer")
+  eq(bind(list(a=NA_integer_),list(a=1.5))$a,c(NA_real_,1.5))
+  compare(list(list(k=c(TRUE,FALSE,NA,TRUE),score=c(TRUE,TRUE,FALSE,NA))),"k",TRUE)
+  compare(list(list(k=c(1L,1L,2L,2L,3L,3L),score=c(.Machine$integer.max,1L,-.Machine$integer.max,-1L,NA_integer_,2L))),"k")
+  for (na in c(FALSE,TRUE)) {
+    compare(list(list(k=rep(1:5,each=3),score=c(NA,NaN,1,NaN,2,3,Inf,-Inf,1,NA,NA,NA,1e16,1,-1e16))),"k",na)
+    compare(list(list(k=rep(1:2,each=2),score=c(NA_integer_,NA_integer_,1L,NA_integer_))),"k",na)
+  }
+  utf8=intToUtf8(233L); latin=iconv(utf8,from="UTF-8",to="latin1")
+  if (!is.na(latin)) {
+    Encoding(latin)="latin1"
+    z=bind(list(k=c(utf8,latin,NA_character_,"NA"),score=1:4))
+    eq(z[,sum(score),by=k]$V1,c(3L,3L,4L))
+  }
+  # Randomized multi-key comparisons include many hash collisions and resizes.
+  set.seed(47219)
+  for (iteration in 1:100) {
+    n=sample(0:500,1L)
+    z=list(k=sample(c(NA_integer_,1:30),n,TRUE),
+           s=sample(c(letters,NA_character_),n,TRUE),
+           f=factor(sample(c(LETTERS[1:4],NA_character_),n,TRUE)),
+           score=sample(c(-20:20,NA_integer_),n,TRUE))
+    if (iteration%%2L==0L) z$score=as.double(z$score)/3
+    compare(list(z,z),c("k","s","f"),iteration%%3L==0L)
+  }
+  compare(list(list(k=seq_len(12000L),score=seq_len(12000L))),"k")
+  eq(nrow(long_group_sum(bind(list(k=1:2,score=1:2)),"k",max.groups=2L)),2L)
+  fails(long_group_sum(bind(list(k=1:3,score=1:3)),"k",max.groups=2L),"distinct groups exceed")
+  for (budget in list(0,-1,NA,Inf,1.5,.Machine$integer.max,TRUE,"3",c(1,2)))
+    fails(long_group_sum(x,keys,max.groups=budget),"max.groups")
+  for (flag in list(NA,1,"TRUE",logical(),c(TRUE,FALSE))) {
+    fails(rbindlist(list(a),long=flag),"long must")
+    fails(long_group_sum(x,keys,na.rm=flag),"na.rm")
+    fails(long_group_sum(x,keys,keyby=flag),"keyby")
+  }
+  fails(bind(list(a=1:2,b=1L)),"equal column lengths")
+  fails(bind(setNames(list(1L,2L),c("a","a"))),"unique")
+  fails(bind(list(1L)),"column names")
+  fails(bind(list(a=1L),list(b=1L,c=2L)),"column counts")
+  fails(rbindlist(list(a),long=TRUE,fill=TRUE),"fill=FALSE")
+  fails(rbindlist(list(a),long=TRUE,idcol=TRUE),"idcol=NULL")
+  fails(rbindlist(list(a),long=TRUE,ignore.attr=TRUE),"ignore.attr=FALSE")
+  for (column in list(Sys.Date(),ordered("a"),list(1L),matrix(1L),as.raw(1),1+1i))
+    fails(bind(list(k=column)),"support")
+  fails(bind(list(k=1L),list(k="a")),"incompatible types")
+  invalid=structure(2L,levels="a",class="factor")
+  fails(bind(list(k=invalid)),"factor code out of range")
+  # Factor copying crosses the bounded-region boundary. Identity mappings,
+  # prefix mappings into a larger union, and genuine remapping all retain NA.
+  nf=1048579L
+  codes=rep_len(c(1L,NA_integer_,2L),nf)
+  f=structure(codes,levels=c("a","b"),class="factor")
+  eq(bind(list(k=f))$k,f)
+  prefix=bind(list(k=f),list(k=factor("c",levels=c("a","b","c"))))$k
+  eq(unclass(prefix)[seq_len(nf)],codes)
+  eq(levels(prefix),c("a","b","c"))
+  reordered=bind(list(k=factor("b",levels=c("b","a"))),list(k=f))$k
+  eq(as.character(reordered)[-1L],as.character(f))
+  eq(bind(list(k=structure(c(NA_integer_,NA_integer_),levels=character(),class="factor")))$k,
+     structure(c(NA_integer_,NA_integer_),levels=character(),class="factor"))
+  for (where in c(1L,1048576L,1048577L,nf)) {
+    for (bad in c(0L,-1L,3L,.Machine$integer.max)) {
+      broken=codes; broken[where]=bad
+      broken=structure(broken,levels=c("a","b"),class="factor")
+      fails(bind(list(k=broken)),"factor code out of range")
+      fails(bind(list(k=factor("b",levels=c("b","a"))),list(k=broken)),"factor code out of range")
+    }
+  }
+  fails(long_group_sum(list(k=invalid,score=1L),"k"),"factor code out of range")
+  fails(long_group_sum(list(k=1.5,score=1L),"k"),"numeric keys")
+  fails(long_group_sum(list(k=1L,score="1"),"k"),"value must")
+  fails(long_group_sum(list(k=1:2,score=1L),"k"),"unequal lengths")
+  fails(long_group_sum(x,c("seqnames","seqnames")),"non-duplicated")
+  fails(long_group_sum(x,"missing"),"existing")
+  fails(long_group_sum(x,keys,name="seqnames"),"distinct")
+  fails(x[1L],"subsetting")
+  fails(x[,score],"grouped sum")
+  fails(x[,mean(score),by=seqnames],"only sum")
+  fails(x[,.(sum(score),sum(start)),by=seqnames],"exactly one sum")
+  fails(x[,sum(score),by=.(alias=seqnames)],"unnamed")
+  fails(x[,sum(score),by=seqnames,keyby=seqnames],"exactly one")
+  fails(x[,sum(score,FALSE),by=seqnames],"named na.rm")
+  fails(x[,sum(na.rm=score),by=seqnames],"first sum")
+  fails(x[,sum(score),by=seqnames,verbose=TRUE],"Additional arguments")
+  fails(local({sum=function(...) 42; x[,sum(score),by=seqnames]}),"masked sum")
+  fails(as.data.table(x),"aggregate")
+  fails(as.data.frame(x),"aggregate")
+  fails(setDT(x),"aggregate")
+  replacement=as.double(x$score)
+  set(x,j="score",value=replacement)
+  eq(x$score,replacement)
+  fails(set(x,j="score",value=1),"same long length")
+  fails(set(x,j="missing",value=replacement),"existing")
+  fails(set(x,i=1L,j="score",value=replacement),"row subsets")
+  fails(x[1L]<-list(1L),"Mutation")
+  fails(x[[1L]]<-1L,"Mutation")
+  fails(x$score<-1L,"Mutation")
+  # Native validation is also tested, bypassing the R wrapper.
+  native=get("Clong_sum",asNamespace("data.table"))
+  fails(.Call(native,unclass(x),NA_integer_,5L,FALSE,10L),"index")
+  fails(.Call(native,unclass(x),1L,NA_integer_,FALSE,10L),"index")
+  fails(.Call(native,unclass(x),1L,5L,NA,10L),"na.rm")
+  fails(.Call(native,unclass(x),1L,5L,FALSE,NA_integer_),"max.groups")
+  # Cached character hashes must preserve encoded equality, NA, collisions and
+  # eviction (many more distinct strings than the bounded native cache).
+  set.seed(701)
+  labels=c(NA_character_,sprintf("cigar-%05d",1:12000), "", "NA")
+  cache_dt=data.table(chr=factor(rep(c("chr1","chr2"),15000)),
+                      start=sample.int(31,30000,TRUE),
+                      cigar=sample(labels,30000,TRUE),score=sample.int(9,30000,TRUE))
+  eq(as.list(long_group_sum(cache_dt,c("chr","start","cigar"))),
+     as.list(cache_dt[,.(score=sum(score)),by=.(chr,start,cigar)]))
+  utf=enc2utf8("caf\u00e9")
+  latin=iconv(utf,"UTF-8","latin1")
+  Encoding(latin)="latin1"
+  encoded=data.table(a=rep(c(utf,latin,NA_character_,"NA"),3000),
+                     b=rep(c(latin,utf,"NA",NA_character_),3000),score=1L)
+  eq(as.list(long_group_sum(encoded,c("a","b"))),
+     as.list(encoded[,.(score=sum(score)),by=.(a,b)]))
+  # Preserve exact per-group input addition order on the multi-key path.
+  cancellation=data.table(a=rep(c("a","b"),6),b=rep(1:2,6),
+                           score=rep(c(1e20,1,-1e20,3,NA_real_,NaN),2))
+  for (remove_na in c(FALSE,TRUE)) {
+    got=long_group_sum(cancellation,c("a","b"),na.rm=remove_na)
+    ref=cancellation[,.(score=base::sum(score,na.rm=remove_na)),by=.(a,b)]
+    eq(as.list(got),as.list(ref))
+  }
+  cat("Restricted long-input tests:",checks,"checks passed\n")
+})

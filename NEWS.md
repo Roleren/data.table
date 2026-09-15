@@ -1,5 +1,26 @@
 # data.table news and updates
 
+## Private fork: experimental long-input grouped sums
+
+`rbindlist(long=NULL)` automatically selects a restricted `data.table_long`
+intermediate when total rows exceed `2^31-1`; `long=TRUE` forces that path and
+`long=FALSE` keeps the original behavior. `long_group_sum()` and restricted
+`x[, .(score=sum(score)), by=.(...)]` accept wide input offsets and produce an
+ordinary short result. All requested keys, including CIGAR, participate.
+This does **not** enable general long-data.table operations; see
+`?long_group_sum` for supported types, memory costs and integration limits.
+`getDTrowindex()` exposes versioned capability flags for consumers such as
+ORFik, and optionally identifies an object's ordinary/restricted indexing path.
+Factor binding uses bounded bulk copies, validates codes with SIMD where
+available, skips identity remapping, and remaps other factors in place in the
+destination. This preserves malformed-factor checks and ALTREP support without
+an additional long-vector buffer.
+Multi-key reduction now caches native column access and common character-key
+hashes, and avoids redundant integer hashing and per-row R allocation-stack
+bookkeeping. Unicode equality, first-observed group order and serial summation
+order are retained. The single-factor parallel reducer now rejects invalid
+codes at the level boundary and keeps non-materialized ALTREP access serial.
+
 **If you are viewing this file on CRAN, please check [latest news on GitHub](https://github.com/Rdatatable/data.table/blob/master/NEWS.md) where the formatting is also better.**
 
 ## data.table [v1.18.99](https://github.com/Rdatatable/data.table/milestone/37?closed=1)  (in development)

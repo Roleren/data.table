@@ -25,6 +25,13 @@
 #include <stdarg.h>    // for va_list, va_start
 #include <stdbool.h>
 #include "types.h"
+SEXP long_needed(SEXP l);
+SEXP long_index_bits(void);
+SEXP long_set(SEXP x, SEXP j, SEXP value);
+SEXP long_reorder(SEXP x, SEXP o);
+SEXP long_nrow(SEXP x);
+SEXP long_bind(SEXP l, SEXP prototypes, SEXP maps);
+SEXP long_sum(SEXP x, SEXP by, SEXP value, SEXP narm, SEXP maxgroups);
 #include "po.h"
 #ifdef WIN32  // positional specifiers (%n$) used in translations; #4402
 #  define snprintf dt_win_snprintf  // see our snprintf.c; tried and failed to link to _sprintf_p on Windows

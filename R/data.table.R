@@ -3011,6 +3011,12 @@ setcolorder = function(x, neworder=key(x), before=NULL, after=NULL, skip_absent=
 
 set = function(x,i=NULL,j,value)  # low overhead, loopable
 {
+  if (inherits(x,"data.table_long")) {
+    if (!is.null(i)) stopf("Long-table set() does not support row subsets")
+    if (!is.character(j) || length(j)!=1L) stopf("Long-table set() requires one existing column name")
+    .Call(Clong_set,x,j,value)
+    return(invisible(x))
+  }
   # If removing columns from a table that's not selfrefok, need to call setalloccol first, #7488
   if (.set_needs_alloccol(x, j, value)) {
     name = substitute(x)
@@ -3060,7 +3066,8 @@ rbind.data.table = function(..., use.names=TRUE, fill=FALSE, idcol=NULL, ignore.
 cbind.data.table = data.table
 .rbind.data.table = rbind.data.table  # the workaround using this in FAQ 2.24 is still applied to support R < 4.0.0
 
-rbindlist = function(l, use.names="check", fill=FALSE, idcol=NULL, ignore.attr=FALSE) {
+rbindlist = function(l, use.names="check", fill=FALSE, idcol=NULL, ignore.attr=FALSE, long=NULL) {
+  if (!is.null(long)) .long_flag(long,"long")
   if (is.null(l)) return(null.data.table())
   if (!is.list(l) || is.data.frame(l)) stopf("Input is %s but should be a plain list of items to be stacked", class1(l))
   if (isFALSE(idcol)) { idcol = NULL }
@@ -3076,6 +3083,8 @@ rbindlist = function(l, use.names="check", fill=FALSE, idcol=NULL, ignore.attr=F
     if (!miss) stopf("use.names='check' cannot be used explicitly because the value 'check' is new in v1.12.2 and subject to change. It is just meant to convey default behavior. See ?rbindlist.")
     use.names = NA
   }
+  if (isTRUE(long) || (is.null(long) && .Call(Clong_needed,l)))
+    return(.long_bind(l,use.names,fill,idcol,ignore.attr))
   ans = .Call(Crbindlist, l, use.names, fill, idcol, ignore.attr)
   if (!length(ans)) return(null.data.table())
   setDT(ans)[]
@@ -3171,6 +3180,8 @@ setDT = function(x, keep.rownames=FALSE, key=NULL, check.names=FALSE) {
       stopf("Cannot convert '%1$s' to data.table by reference because binding is locked. It is very likely that '%1$s' resides within a package (or an environment) that is locked to prevent modifying its variable bindings. Try copying the object to your current environment, ex: var <- copy(var) and then using setDT again.", cname)
     }
   }
+  if (inherits(x,"data.table_long"))
+    stopf("A restricted long table cannot be converted by setDT(); aggregate to a short result first")
   if (is.data.table(x)) {
     # fix for #1078 and #1128, see .resetclass() for explanation.
     setattr(x, 'class', .resetclass(x, 'data.table'))

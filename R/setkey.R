@@ -254,6 +254,17 @@ setorder = function(x, ..., na.last=FALSE)
 setorderv = function(x, cols = colnames(x), order=1L, na.last=FALSE)
 {
   if (is.null(cols)) return(x)
+  if (inherits(x,"data.table_long")) {
+    if (!is.character(cols) || !length(cols) || any(!nzchar(cols)) || any(!(cols %chin% names(x))) ||
+        !(length(order) %in% c(1L,length(cols))) || any(!order %in% c(-1L,1L)))
+      stopf("Restricted long sorting requires existing columns and one order per column")
+    order=rep(order,length.out=length(cols))
+    selected=lapply(cols, function(nm) x[[nm]])
+    if (any(vapply(selected, function(z) !typeof(z) %chin% c("integer","logical","character"), FALSE)))
+      stopf("Restricted long sorting supports only integer, logical, character and factor columns")
+    o=do.call(base::order,c(selected,list(na.last=na.last,decreasing=order[1L]<0L)))
+    .Call(Clong_reorder,x,as.integer(o)); return(invisible(x))
+  }
   if (!is.data.frame(x)) stopf("x must be a data.frame or data.table")
   na.last = as.logical(na.last)
   if (is.na(na.last) || !length(na.last)) stopf('na.last must be logical TRUE/FALSE')

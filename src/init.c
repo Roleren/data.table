@@ -50,6 +50,13 @@ size_t r_type_sizes[100];
 size_t r_type_order[100];
 
 static const R_CallMethodDef callMethods[] = {
+    {"Clong_needed", (DL_FUNC)&long_needed, 1},
+    {"Clong_index_bits", (DL_FUNC)&long_index_bits, 0},
+    {"Clong_set", (DL_FUNC)&long_set, 3},
+    {"Clong_reorder", (DL_FUNC)&long_reorder, 2},
+    {"Clong_nrow", (DL_FUNC)&long_nrow, 1},
+    {"Clong_bind", (DL_FUNC)&long_bind, 3},
+    {"Clong_sum", (DL_FUNC)&long_sum, 5},
     {"Csetattrib", (DL_FUNC)&setattrib, -1},
     {"Cbmerge", (DL_FUNC)&bmerge, -1},
     {"Cassign", (DL_FUNC)&assign, -1},
